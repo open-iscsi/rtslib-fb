@@ -118,10 +118,24 @@ class StorageObject(CFSNode):
             elif line.startswith("PR_REG_END:"):
                 reservations.append(res_list)
             else:
-                res_list.append(line.strip())
+                res_list.append(self._aptpl_field(line.strip()))
 
         for res in reservations:
             fwrite(self.path + "/pr/res_aptpl_metadata", ",".join(res))
+
+    @staticmethod
+    def _aptpl_field(field):
+        """
+        LIO saves res_type and res_scope as %02x; kernels without
+        08f08a6d49ef parse them as decimal, and SPC values are all below 10.
+        """
+        key, sep, value = field.partition("=")
+        if sep and key in ("res_type", "res_scope"):
+            try:
+                return f"{key}={int(value, 16)}"
+            except ValueError:
+                pass
+        return field
 
     @classmethod
     def all(cls):
