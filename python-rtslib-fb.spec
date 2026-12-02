@@ -70,6 +70,10 @@ ln -sf rtslib rtslib_fb
 mkdir -p %{buildroot}%{_unitdir}
 install -p -m 0644 systemd/target.service %{buildroot}%{_unitdir}/target.service
 
+# Create /var/target directories at boot (required on image-based systems)
+mkdir -p %{buildroot}%{_tmpfilesdir}
+install -p -m 0644 systemd/target-tmpfiles.conf %{buildroot}%{_tmpfilesdir}/target.conf
+
 # Install man pages and docs
 mkdir -p %{buildroot}%{_mandir}/man5
 mkdir -p %{buildroot}%{_mandir}/man8
@@ -99,6 +103,7 @@ install -p -m 0644 %{SOURCE3} %{buildroot}%{_docdir}/python3-%{pkg_name}/getting
 %files -n target-restore
 %{_bindir}/targetctl
 %{_unitdir}/target.service
+%{_tmpfilesdir}/target.conf
 %dir %{_sysconfdir}/target
 %dir %{_sysconfdir}/target/backup
 %dir %{_localstatedir}/target
