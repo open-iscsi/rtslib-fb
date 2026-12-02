@@ -189,7 +189,7 @@ def test_save_to_file_keeps_umask(config, tmp_path):
     assert current_umask() == 0o027
 
 
-@pytest.mark.xfail(reason="bug: save_to_file() restores the umask only on success")
+@pytest.mark.xfail(reason="bug #243: save_to_file() restores the umask only on success")
 def test_save_to_file_error_keeps_umask(config, tmp_path):
     os.umask(0o027)
     with pytest.raises(RuntimeError, match="Could not open"):
@@ -334,7 +334,7 @@ def test_restore_lun_without_storage_object(rtsroot):
 
 @pytest.mark.xfail(
     raises=UnboundLocalError,
-    reason="bug: LUN.setup() uses lun_obj after its creation failed",
+    reason="bug #240: LUN.setup() uses lun_obj after its creation failed",
 )
 @pytest.mark.usefixtures("fileio")
 def test_restore_lun_creation_fails(rtsroot):
@@ -447,7 +447,7 @@ def test_restore_unknown_tpg_setting(rtsroot):
 
 @pytest.mark.xfail(
     raises=KeyError,
-    reason="bug: NodeACL.setup() removes 'node_wwn' "
+    reason="bug #241: NodeACL.setup() removes 'node_wwn' "
     "from the dict, then uses it in its error message",
 )
 def test_restore_unknown_acl_setting(rtsroot):
@@ -467,7 +467,7 @@ def test_restore_unknown_acl_setting(rtsroot):
     assert errors == [f"Could not set nodeacl {INITIATOR_IQN} attribute 'session', skipped"]
 
 
-@pytest.mark.xfail(reason="bug: restore() strips keys from the dicts it is given")
+@pytest.mark.xfail(reason="bug #241: restore() strips keys from the dicts it is given")
 def test_restore_does_not_modify_input(config):
     d = config.dump()
     original = copy.deepcopy(d)
@@ -580,7 +580,7 @@ def test_save_unreadable_file(rtsroot, tmp_path):
 
 
 @pytest.mark.xfail(
-    reason="bug: deleting a storage object with save=True drops the whole "
+    reason="bug #239: deleting a storage object with save=True drops the whole "
     "saved target that used it, with its other LUNs and ACLs",
 )
 def test_delete_with_save_keeps_other_luns(rtsroot, backing_file, save_file):

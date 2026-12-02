@@ -299,7 +299,7 @@ def test_ramdisk_lookup():
 
 @pytest.mark.xfail(
     raises=TypeError,
-    reason="bug: _parse_info() returns None, so "
+    reason="bug #246: _parse_info() returns None, so "
     "the fallback for kernels without 'nullio:' never runs",
 )
 def test_ramdisk_nullio_old_kernel(cfs, monkeypatch):
@@ -364,7 +364,7 @@ def test_block_not_a_disk(fake_udev, block_dev):
 
 @pytest.mark.xfail(
     raises=TypeError,
-    reason="bug: _parse_info() returns None, so "
+    reason="bug #246: _parse_info() returns None, so "
     "the fallback for kernels without 'readonly:' never runs",
 )
 def test_block_readonly_old_kernel(cfs, block_dev, monkeypatch):
@@ -662,7 +662,7 @@ def test_stale_hba_does_not_leak_cache_entry(cfs, backing_file):
 
 
 @pytest.mark.xfail(
-    reason="bug: on configfs an HBA always holds hba_info and hba_mode, "
+    reason="bug #242: on configfs an HBA always holds hba_info and hba_mode, "
     "so the stale HBA cleanup in _create_in_cfs_ine() never runs",
 )
 def test_stale_hba_is_reused(cfs, backing_file):
