@@ -31,6 +31,7 @@ rtslib complies with PEP 621 and as such can be built and installed with tools l
 For development, consider using [Hatch](https://hatch.pypa.io):  
 `hatch shell` to create and enter a Python virtualenv with the project installed in editable mode  
 `pre-commit install` to enable pre-commit hooks  
+`hatch run pytest` to run the unit tests, which need neither root nor LIO  
 `hatch build` to create tarball and wheel  
 
 "fb" -- "free branch"
