@@ -41,7 +41,7 @@ on system restart.
 %autosetup -p1 -n rtslib_fb-%{version}
 
 %generate_buildrequires
-%pyproject_buildrequires
+%pyproject_buildrequires -g test
 
 %build
 %pyproject_wheel
@@ -64,6 +64,7 @@ install -m 644 doc/saveconfig.json.5 %{buildroot}%{_mandir}/man5/
 
 %check
 %pyproject_check_import
+%pytest
 
 %post -n target-restore
 %systemd_post target.service
