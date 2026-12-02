@@ -40,11 +40,27 @@ packages = [
     "rtslib_fb",  # deprecated alias of rtslib
 ]
 
+[dependency-groups]
+test = [
+    "pytest",
+]
+
 [tool.hatch.envs.default]
 dependencies = [
     "ruff",
     "pre-commit",
+    "pytest",
 ]
+
+[tool.pytest.ini_options]
+minversion = "7.0"
+testpaths = ["tests"]
+addopts = ["-ra", "--strict-markers", "--strict-config", "--import-mode=importlib"]
+# "." makes any pytest test the working tree, even with python3-rtslib
+# installed; the RPM build overrides this to test the buildroot copy.
+# "tests" is for the shared helpers in tests/fakecfs.py.
+pythonpath = [".", "tests"]
+xfail_strict = true
 
 [tool.ruff]
 line-length = 100
@@ -76,6 +92,7 @@ select = [
     "INT",  # flake8-gettext
     "ARG",  # flake8-unused-argument
     "PTH",  # flake8-use-pathlib
+    "PT",   # flake8-pytest-style
     "PL",   # Pylint
     "FLY",  # flynt
     "PERF", # Perflint
@@ -93,3 +110,11 @@ ignore = [
 [tool.ruff.lint.per-file-ignores]
 # Magic value used in comparison
 "rtslib/targetctl.py" = ["PLR2004"]
+"tests/**" = [
+    "S101",    # assert is how pytest checks things
+    "S104",    # "0.0.0.0" portals are test data, nothing binds
+    "S105",    # CHAP passwords are test data
+    "PLR2004", # magic values in comparisons
+]
+# The configfs emulation hooks pathlib, so it must use os functions itself
+"tests/fakecfs.py" = ["PTH"]
