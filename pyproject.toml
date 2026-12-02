@@ -55,11 +55,11 @@ dependencies = [
 [tool.pytest.ini_options]
 minversion = "7.0"
 testpaths = ["tests"]
-# importlib mode keeps the source tree off sys.path, so that in the RPM build
-# %pytest tests the copy installed in the buildroot. "tests" is added for the
-# shared helpers in tests/fakecfs.py.
 addopts = ["-ra", "--strict-markers", "--strict-config", "--import-mode=importlib"]
-pythonpath = ["tests"]
+# "." makes any pytest test the working tree, even with python3-rtslib
+# installed; the RPM build overrides this to test the buildroot copy.
+# "tests" is for the shared helpers in tests/fakecfs.py.
+pythonpath = [".", "tests"]
 xfail_strict = true
 
 [tool.ruff]

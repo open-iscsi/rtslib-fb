@@ -6,7 +6,7 @@ mapped LUNs and the NodeACL/MappedLUN groups.
 import errno
 
 import pytest
-from conftest import INITIATOR_IQN, TARGET_IQN
+from fakecfs import INITIATOR_IQN, TARGET_IQN
 
 from rtslib import (
     LUN,
@@ -190,16 +190,20 @@ def test_tpg_chap(tpg, cfs):
     assert tpg.chap_userid == ""
     tpg.chap_userid = "user"
     tpg.chap_password = "secret"
+    assert tpg.authenticate_target is False
     tpg.chap_mutual_userid = "muser"
     tpg.chap_mutual_password = "msecret"
     assert (tpg.chap_userid, tpg.chap_password) == ("user", "secret")
     assert (tpg.chap_mutual_userid, tpg.chap_mutual_password) == ("muser", "msecret")
-    assert tpg.authenticate_target is False
+    assert tpg.authenticate_target is True
     d = tpg.dump()
     assert d["chap_userid"] == "user"
     assert d["chap_mutual_password"] == "msecret"
     tpg.chap_userid = ""
     assert cfs.writes_to(tpg.path, "auth", "userid") == ["user", "NULL"]
+    assert tpg.authenticate_target is True  # only the mutual credentials count
+    tpg.chap_mutual_password = ""
+    assert tpg.authenticate_target is False
 
 
 def test_tpg_without_auth():
@@ -522,9 +526,10 @@ def test_node_acl_tag_too_long_is_ignored(node_acl):
 def test_node_acl_chap(node_acl):
     node_acl.chap_userid = "user"
     node_acl.chap_password = "secret"
+    assert node_acl.authenticate_target is False
     node_acl.chap_mutual_userid = "muser"
     node_acl.chap_mutual_password = "msecret"
-    assert node_acl.authenticate_target is False
+    assert node_acl.authenticate_target is True
     d = node_acl.dump()
     assert {k: v for k, v in d.items() if k.startswith("chap_")} == {
         "chap_userid": "user",
