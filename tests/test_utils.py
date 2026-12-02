@@ -470,7 +470,6 @@ def test_is_dev_in_use(udev, tmp_path, monkeypatch):
     assert utils.is_dev_in_use(dev) is False
 
     flags = []
-    real_open = os.open
 
     def busy_open(_path, flag, *_args):
         flags.append(flag)
@@ -484,7 +483,6 @@ def test_is_dev_in_use(udev, tmp_path, monkeypatch):
     flags.clear()
     assert utils.is_dev_in_use(dev) is True
     assert flags == [os.O_EXCL | os.O_NDELAY | os.O_RDWR]
-    monkeypatch.setattr(utils.os, "open", real_open)
 
 
 def test_is_dev_in_use_missing_device(udev):

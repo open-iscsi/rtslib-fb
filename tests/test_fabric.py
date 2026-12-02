@@ -228,11 +228,12 @@ def test_discovery_auth():
     assert fm.discovery_enable_auth is False
     fm.discovery_userid = "user"
     fm.discovery_password = "secret"
+    assert fm.discovery_authenticate_target is False
     fm.discovery_mutual_userid = "muser"
     fm.discovery_mutual_password = "msecret"
+    assert fm.discovery_authenticate_target is True
     fm.discovery_enable_auth = True
     assert fm.discovery_enable_auth is True
-    assert fm.discovery_authenticate_target is False
     assert fm.dump() == {
         "name": "iscsi",
         "discovery_userid": "user",
@@ -243,6 +244,7 @@ def test_discovery_auth():
     }
     fm.clear_discovery_auth_settings()
     assert fm.discovery_enable_auth is False
+    assert fm.discovery_authenticate_target is False
     assert fm.dump() == {"name": "iscsi", "discovery_enable_auth": False}
 
 

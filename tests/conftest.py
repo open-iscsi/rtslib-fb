@@ -7,9 +7,10 @@ touch the host: no subprocess, no real /sys, /etc/target or /var/run.
 
 import os
 import subprocess
+from pathlib import Path
 
 import pytest
-from fakecfs import FakeConfigFS, FakeSysfs
+from fakecfs import INITIATOR_IQN, TARGET_IQN, FakeConfigFS, FakeSysfs
 
 import rtslib.fabric
 import rtslib.root
@@ -26,8 +27,9 @@ from rtslib import (
 )
 from rtslib.node import CFSNode
 
-INITIATOR_IQN = "iqn.1994-05.com.redhat:client1"
-TARGET_IQN = "iqn.2003-01.org.linux-iscsi.test.x8664:sn.0123456789ab"
+
+def pytest_report_header():
+    return f"rtslib: {Path(rtslib.__file__).parent}"
 
 
 @pytest.fixture(autouse=True)

@@ -64,7 +64,8 @@ install -m 644 doc/saveconfig.json.5 %{buildroot}%{_mandir}/man5/
 
 %check
 %pyproject_check_import
-%pytest
+# Test the installed copy, not the source tree
+%pytest -o pythonpath=tests
 
 %post -n target-restore
 %systemd_post target.service

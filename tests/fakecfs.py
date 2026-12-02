@@ -36,6 +36,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 TARGET_CORE_VERSION = "v5.0"  # include/target/target_core_base.h
+
+# Test data shared by the fixtures and the tests. It lives here, not in
+# conftest.py: importing conftest would load it a second time as a module.
+INITIATOR_IQN = "iqn.1994-05.com.redhat:client1"
+TARGET_IQN = "iqn.2003-01.org.linux-iscsi.test.x8664:sn.0123456789ab"
 PAGE_SIZE = resource.getpagesize()
 INQUIRY_VENDOR_LEN = 8
 INQUIRY_VPD_SERIAL_LEN = 254
@@ -331,10 +336,11 @@ class FakeConfigFS:
 
     # -- pathlib hooks ------------------------------------------------------
 
-    def _hook_mkdir(self, path, mode=0o777, parents=False, exist_ok=False):
+    def _hook_mkdir(self, path, mode=0o777, parents=False, exist_ok=False, **kwargs):
         key = _key(path)
         if not self._inside(key):
-            return self._orig["mkdir"](path, mode, parents, exist_ok)
+            # kwargs: e.g. parent_mode, new in Python 3.15
+            return self._orig["mkdir"](path, mode, parents, exist_ok, **kwargs)
         if os.path.lexists(key):
             if exist_ok and os.path.isdir(key):
                 return None
@@ -669,8 +675,7 @@ class FakeConfigFS:
             self._attr(os.path.join(key, "lio_version"), "Datera Inc. iSCSI Target v4.1.0\n", RO)
             self._attr(os.path.join(key, "cpus_allowed_list"), "0-3\n")
             auth = self._group(os.path.join(key, "discovery_auth"))
-            self._attrs(auth, ("userid", "password", "userid_mutual", "password_mutual"), "")
-            self._attr(os.path.join(auth, "authenticate_target"), "0", RO)
+            self._auth_attrs(auth)
             self._attr(
                 os.path.join(auth, "enforce_discovery_auth"),
                 "0",
@@ -734,8 +739,34 @@ class FakeConfigFS:
             self._auth_attrs(os.path.join(key, "auth"))
 
     def _auth_attrs(self, auth):
-        self._attrs(auth, ("userid", "password", "userid_mutual", "password_mutual"), "")
-        self._attr(os.path.join(auth, "authenticate_target"), "0", RO)
+        # iscsi_target_configfs.c: __DEF_NACL_AUTH_STR() and the TPG and
+        # discovery variants. A value starting with "NULL" clears the
+        # credential, anything else sets it, and authenticate_target is 1
+        # while both mutual credentials are set.
+        mutual = set()
+
+        def store(name):
+            path = os.path.join(auth, name)
+
+            def handler(value):
+                with open(path, "w") as f:
+                    f.write(value)
+                if name.endswith("_mutual"):
+                    if value.startswith("NULL"):
+                        mutual.discard(name)
+                    else:
+                        mutual.add(name)
+
+            return handler
+
+        for name in ("userid", "password", "userid_mutual", "password_mutual"):
+            self._attr(os.path.join(auth, name), "", store=store(name))
+        self._attr(
+            os.path.join(auth, "authenticate_target"),
+            "0\n",
+            RO,
+            show=lambda: f"{int(len(mutual) == 2)}\n",
+        )
 
     def _make_lun(self, key, parts):
         m = re.fullmatch(r"lun_(\d+)", parts[4])
@@ -1027,6 +1058,7 @@ class FakeConfigFS:
     def _store_enable(self, dev, value):
         # target_core_configfs.c: target_dev_enable_store()
         # target_core_device.c: target_configure_device()
+        # The kernel looks for a "1" anywhere (strstr), so "10" also enables
         if "1" not in value:
             raise _err(errno.EINVAL, dev.path)
         if dev.configured:

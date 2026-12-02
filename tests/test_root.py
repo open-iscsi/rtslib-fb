@@ -9,7 +9,7 @@ import stat
 from pathlib import Path
 
 import pytest
-from conftest import INITIATOR_IQN, TARGET_IQN
+from fakecfs import INITIATOR_IQN, TARGET_IQN
 
 import rtslib.root
 from rtslib import (
@@ -173,23 +173,35 @@ def test_save_to_file_replaces_permissive_file(config, tmp_path):
     assert json.loads(path.read_text()) == config.dump()
 
 
+def current_umask():
+    umask = os.umask(0o022)
+    os.umask(umask)
+    return umask
+
+
+# The caller's umask is set explicitly: it differs between systems (0o002 on
+# Fedora). The _isolate fixture restores it afterwards.
+
+
 def test_save_to_file_keeps_umask(config, tmp_path):
+    os.umask(0o027)
     config.save_to_file(str(tmp_path / "saved.json"))
-    current = os.umask(0o022)
-    os.umask(current)
-    assert current == 0o022
+    assert current_umask() == 0o027
 
 
 @pytest.mark.xfail(reason="bug: save_to_file() restores the umask only on success")
 def test_save_to_file_error_keeps_umask(config, tmp_path):
+    os.umask(0o027)
     with pytest.raises(RuntimeError, match="Could not open"):
         config.save_to_file(str(tmp_path / "missing" / "saved.json"))
-    current = os.umask(0o022)
-    os.umask(current)
-    assert current == 0o022
+    assert current_umask() == 0o027
 
 
 def test_restore_roundtrip(config, cfs):
+    iscsi = FabricModule("iscsi")
+    iscsi.discovery_userid = "user"
+    iscsi.discovery_password = "secret"
+    iscsi.discovery_enable_auth = True
     config.save_to_file()
     before = config.dump()
     config.clear_existing(confirm=True)
@@ -201,6 +213,30 @@ def test_restore_roundtrip(config, cfs):
     after = config.dump()
     # Generated aliases and LUN links are restored as they were
     assert after == before
+    assert after["fabric_modules"] == [
+        {
+            "name": "iscsi",
+            "discovery_userid": "user",
+            "discovery_password": "secret",
+            "discovery_enable_auth": True,
+        },
+    ]
+
+
+def test_restore_legacy_config(config):
+    """Configs saved by older versions have more keys on storage objects and
+    no ALUA group on LUNs."""
+    before = config.dump()
+    old = copy.deepcopy(before)
+    (so,) = old["storage_objects"]
+    so["exists"] = True
+    so["buffered_mode"] = True
+    (lun,) = old["targets"][0]["tpgs"][0]["luns"]
+    del lun["alua_tg_pt_gp_name"]
+    config.clear_existing(confirm=True)
+
+    assert config.restore(old) == []
+    assert config.dump() == before
 
 
 def test_restore_refuses_to_overwrite(config):
@@ -431,12 +467,12 @@ def test_restore_unknown_acl_setting(rtsroot):
     assert errors == [f"Could not set nodeacl {INITIATOR_IQN} attribute 'session', skipped"]
 
 
+@pytest.mark.xfail(reason="bug: restore() strips keys from the dicts it is given")
 def test_restore_does_not_modify_input(config):
-    """restore() strips keys from the dicts it is given."""
     d = config.dump()
     original = copy.deepcopy(d)
     config.restore(d, clear_existing=True)
-    assert d != original  # documented here: pass a copy if you reuse it
+    assert d == original
 
 
 def test_restore_from_missing_file(rtsroot, tmp_path):
