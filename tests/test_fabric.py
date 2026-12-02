@@ -99,7 +99,7 @@ def test_load_module_on_demand(cfs):
 
 @pytest.mark.xfail(
     raises=AttributeError,
-    reason="bug: _get_version() uses self.version_attributes, which no fabric module defines",
+    reason="bug #245: _get_version() uses self.version_attributes, which no fabric module defines",
 )
 def test_version():
     fm = FabricModule("iscsi")
