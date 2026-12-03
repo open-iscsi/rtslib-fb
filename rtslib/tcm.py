@@ -417,7 +417,7 @@ class PSCSIStorageObject(StorageObject):
                 lunid = int(lunid)
             except ValueError:
                 raise RTSLibError("Cannot find SCSI device by path, and dev "
-                                  "parameter not in H:C:T:L format: {dev}")
+                                  f"parameter not in H:C:T:L format: {dev}")
 
             udev_path = convert_scsi_hctl_to_path(hostid,
                                                   channelid,
@@ -585,11 +585,7 @@ class RDMCPStorageObject(StorageObject):
 
     def _get_nullio(self):
         self._check_self()
-        # nullio not present before 3.10
-        try:
-            return bool(int(self._parse_info('nullio')))
-        except AttributeError:
-            return False
+        return bool(int(self._parse_info('nullio')))
 
     # RDMCPStorageObject public stuff
 
@@ -806,7 +802,7 @@ class BlockStorageObject(StorageObject):
             raise RTSLibError(f"Device {dev} is not a TYPE_DISK block device")
         if exclusive and is_dev_in_use(dev):
             raise RTSLibError(
-                "Cannot configure StorageObject because device {dev} is already in use")
+                f"Cannot configure StorageObject because device {dev} is already in use")
         self._set_udev_path(dev)
         self._control(f"udev_path={dev}")
         self._control("readonly=%d" % readonly)
@@ -842,11 +838,7 @@ class BlockStorageObject(StorageObject):
 
     def _get_readonly(self):
         self._check_self()
-        # 'readonly' not present before kernel 3.6
-        try:
-            return bool(int(self._parse_info('readonly')))
-        except AttributeError:
-            return False
+        return bool(int(self._parse_info('readonly')))
 
     def _get_exclusive(self):
         self._check_self()

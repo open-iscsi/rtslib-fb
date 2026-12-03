@@ -738,7 +738,7 @@ class LUN(CFSNode):
             pass
         else:
             path = Path(self.path) / link
-            if path.is_symlink:
+            if path.is_symlink():
                 path.unlink()
 
         super().delete()

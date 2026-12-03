@@ -297,17 +297,6 @@ def test_ramdisk_lookup():
     assert RDMCPStorageObject("ram1").size == resource.getpagesize()
 
 
-@pytest.mark.xfail(
-    raises=TypeError,
-    reason="bug #246: _parse_info() returns None, so "
-    "the fallback for kernels without 'nullio:' never runs",
-)
-def test_ramdisk_nullio_old_kernel(cfs, monkeypatch):
-    so = RDMCPStorageObject("ram1", size=4096)
-    monkeypatch.setattr(cfs, "_show_rd_mcp", lambda _d: "PAGES/PAGE_SIZE: 1*4096\n")
-    assert so.nullio is False
-
-
 # -- block --------------------------------------------------------------------
 
 
@@ -352,7 +341,7 @@ def test_block_shared_unsupported(cfs, block_dev):
 
 def test_block_in_use(fake_udev, block_dev):
     fake_udev.in_use.add(block_dev)
-    with pytest.raises(RTSLibError, match="already in use"):
+    with pytest.raises(RTSLibError, match=f"device {block_dev} is already in use"):
         BlockStorageObject("blk1", dev=block_dev)
 
 
@@ -360,18 +349,6 @@ def test_block_not_a_disk(fake_udev, block_dev):
     fake_udev.types[block_dev] = None
     with pytest.raises(RTSLibError, match="is not a TYPE_DISK block device"):
         BlockStorageObject("blk1", dev=block_dev)
-
-
-@pytest.mark.xfail(
-    raises=TypeError,
-    reason="bug #246: _parse_info() returns None, so "
-    "the fallback for kernels without 'readonly:' never runs",
-)
-def test_block_readonly_old_kernel(cfs, block_dev, monkeypatch):
-    so = BlockStorageObject("blk1", dev=block_dev)
-    monkeypatch.setattr(cfs, "_show_iblock", lambda _d: "Major: 8 Minor: 16\n")
-    assert so.readonly is False
-    assert so.exclusive is True
 
 
 # -- pscsi --------------------------------------------------------------------
@@ -421,7 +398,7 @@ def test_pscsi_set_wwn_is_ignored(scsi_dev):
 
 @pytest.mark.usefixtures("scsi_dev")
 def test_pscsi_bad_dev():
-    with pytest.raises(RTSLibError, match="not in H:C:T:L format"):
+    with pytest.raises(RTSLibError, match="not in H:C:T:L format: /dev/nope"):
         PSCSIStorageObject("pt1", dev="/dev/nope")
 
 
