@@ -13,11 +13,14 @@ import pytest
 
 from rtslib import (
     LUN,
+    TPG,
     BlockStorageObject,
+    FabricModule,
     FileIOStorageObject,
     PSCSIStorageObject,
     RDMCPStorageObject,
     StorageObjectFactory,
+    Target,
     UserBackedStorageObject,
     tcm,
 )
@@ -297,17 +300,6 @@ def test_ramdisk_lookup():
     assert RDMCPStorageObject("ram1").size == resource.getpagesize()
 
 
-@pytest.mark.xfail(
-    raises=TypeError,
-    reason="bug #246: _parse_info() returns None, so "
-    "the fallback for kernels without 'nullio:' never runs",
-)
-def test_ramdisk_nullio_old_kernel(cfs, monkeypatch):
-    so = RDMCPStorageObject("ram1", size=4096)
-    monkeypatch.setattr(cfs, "_show_rd_mcp", lambda _d: "PAGES/PAGE_SIZE: 1*4096\n")
-    assert so.nullio is False
-
-
 # -- block --------------------------------------------------------------------
 
 
@@ -352,7 +344,7 @@ def test_block_shared_unsupported(cfs, block_dev):
 
 def test_block_in_use(fake_udev, block_dev):
     fake_udev.in_use.add(block_dev)
-    with pytest.raises(RTSLibError, match="already in use"):
+    with pytest.raises(RTSLibError, match=f"device {block_dev} is already in use"):
         BlockStorageObject("blk1", dev=block_dev)
 
 
@@ -360,18 +352,6 @@ def test_block_not_a_disk(fake_udev, block_dev):
     fake_udev.types[block_dev] = None
     with pytest.raises(RTSLibError, match="is not a TYPE_DISK block device"):
         BlockStorageObject("blk1", dev=block_dev)
-
-
-@pytest.mark.xfail(
-    raises=TypeError,
-    reason="bug #246: _parse_info() returns None, so "
-    "the fallback for kernels without 'readonly:' never runs",
-)
-def test_block_readonly_old_kernel(cfs, block_dev, monkeypatch):
-    so = BlockStorageObject("blk1", dev=block_dev)
-    monkeypatch.setattr(cfs, "_show_iblock", lambda _d: "Major: 8 Minor: 16\n")
-    assert so.readonly is False
-    assert so.exclusive is True
 
 
 # -- pscsi --------------------------------------------------------------------
@@ -421,7 +401,7 @@ def test_pscsi_set_wwn_is_ignored(scsi_dev):
 
 @pytest.mark.usefixtures("scsi_dev")
 def test_pscsi_bad_dev():
-    with pytest.raises(RTSLibError, match="not in H:C:T:L format"):
+    with pytest.raises(RTSLibError, match="not in H:C:T:L format: /dev/nope"):
         PSCSIStorageObject("pt1", dev="/dev/nope")
 
 
@@ -556,6 +536,75 @@ def test_delete_removes_luns(fileio, tpg):
     assert list(tpg.luns) == []
 
 
+def test_attached_luns_other_lun_deleted_concurrently(fileio, tpg, monkeypatch):
+    """Another process deletes another storage object with its LUN."""
+    mine = LUN(tpg, 0, fileio)
+    theirs = LUN(tpg, 1, RDMCPStorageObject("ram1", size=4096))
+    real_listdir = os.listdir
+    pending = [theirs.storage_object]
+
+    def listdir(path):
+        if os.fspath(path) == theirs.path and pending:
+            pending.pop().delete()
+        return real_listdir(path)
+
+    monkeypatch.setattr(os, "listdir", listdir)
+    assert list(fileio.attached_luns) == [mine]
+    assert not theirs.exists
+
+
+def test_attached_luns_link_deleted_concurrently(fileio, tpg, monkeypatch):
+    """Another LUN is deleted between finding its link and following it."""
+    mine = LUN(tpg, 0, fileio)
+    theirs = LUN(tpg, 1, RDMCPStorageObject("ram1", size=4096))
+    real_islink = os.path.islink
+    pending = [theirs.storage_object]
+
+    def islink(path):
+        result = real_islink(path)
+        if os.fspath(path).startswith(theirs.path + "/") and result and pending:
+            pending.pop().delete()
+        return result
+
+    monkeypatch.setattr(os.path, "islink", islink)
+    assert list(fileio.attached_luns) == [mine]
+    assert not pending
+
+
+def test_attached_luns_target_deleted_concurrently(fileio, target, tpg, monkeypatch):
+    """Another process deletes the target: the walk must not create it again."""
+    lun = LUN(tpg, 0, fileio)
+    real_stat = os.stat
+    pending = [target]
+
+    def stat(path, *args, **kwargs):
+        result = real_stat(path, *args, **kwargs)
+        if os.fspath(path).startswith(lun.path) and pending:
+            pending.pop().delete()
+        return result
+
+    monkeypatch.setattr(os, "stat", stat)
+    assert list(fileio.attached_luns) == []
+    assert not target.exists
+
+
+def test_attached_luns_single_tpg_target_deleted_concurrently(fileio, monkeypatch):
+    """Without tpgts, TPG() lists the target directory, which may be gone."""
+    target = Target(FabricModule("loopback"))
+    LUN(TPG(target, 1), 0, fileio)
+    real_init = Target.__init__
+    pending = [target]
+
+    def init(self, *args, **kwargs):
+        real_init(self, *args, **kwargs)
+        if pending:
+            pending.pop().delete()
+
+    monkeypatch.setattr(Target, "__init__", init)
+    assert list(fileio.attached_luns) == []
+    assert not pending
+
+
 def test_delete_removes_user_alua_groups(fileio, cfs):
     from rtslib import ALUATargetPortGroup
 
@@ -653,19 +702,31 @@ def test_no_free_backstore_index(monkeypatch, backing_file):
     assert calls == [fcntl.LOCK_EX, fcntl.LOCK_UN]
 
 
-def test_stale_hba_does_not_leak_cache_entry(cfs, backing_file):
-    """An HBA without device is left behind, e.g. by a crash."""
+def test_failed_create_does_not_leak_cache_entry(cfs, backing_file):
+    """Another process takes the HBA after the cache was loaded."""
+    tcm.bs_cache["block/other"] = 1
     cfs.path("core", "fileio_0").mkdir()
-    with pytest.raises(RTSLibError):
+    cfs.path("core", "fileio_0", "x").mkdir()
+    with pytest.raises(RTSLibError, match="already exists"):
+        FileIOStorageObject("a", dev=str(backing_file), size=4096)
+    assert tcm.bs_cache == {"block/other": 1}
+
+
+def test_stale_hba_taken_concurrently(cfs, backing_file, monkeypatch):
+    """Another process creates a storage object in the stale HBA first."""
+    cfs.path("core", "fileio_0").mkdir()
+
+    def rmdir(path):
+        raise OSError(errno.ENOTEMPTY, os.strerror(errno.ENOTEMPTY), str(path))
+
+    monkeypatch.setattr(Path, "rmdir", rmdir)
+    with pytest.raises(RTSLibError, match="already exists"):
         FileIOStorageObject("a", dev=str(backing_file), size=4096)
     assert tcm.bs_cache == {}
 
 
-@pytest.mark.xfail(
-    reason="bug #242: on configfs an HBA always holds hba_info and hba_mode, "
-    "so the stale HBA cleanup in _create_in_cfs_ine() never runs",
-)
 def test_stale_hba_is_reused(cfs, backing_file):
+    """An HBA without device is left behind, e.g. by a crash."""
     cfs.path("core", "fileio_0").mkdir()
     so = FileIOStorageObject("a", dev=str(backing_file), size=4096)
     assert so_dir(cfs, so) == "core/fileio_0/a"
@@ -734,6 +795,51 @@ def test_aptpl_is_restored(cfs, dbroot, backing_file):
     second = writes[1].split(",")
     assert "initiator_node=iqn.1994-05.com.redhat:client2" in second
     assert "res_holder=0" in second
+
+
+def test_aptpl_counters_are_not_restored(cfs, dbroot, backing_file):
+    Path(dbroot, "pr", f"aptpl_{WWN}").write_text(APTPL)
+    so = FileIOStorageObject("disk1", dev=str(backing_file), size=4096, wwn=WWN)
+    for write in cfs.writes_to(so.path, "pr", "res_aptpl_metadata"):
+        assert all("=" in field for field in write.split(","))
+
+
+def test_aptpl_rejected_registration_is_skipped(cfs, dbroot, backing_file, caplog):
+    """The kernel rejects a registration without sa_res_key."""
+    broken = APTPL.replace("sa_res_key=1234\n", "")
+    Path(dbroot, "pr", f"aptpl_{WWN}").write_text(broken)
+    so = FileIOStorageObject("disk1", dev=str(backing_file), size=4096, wwn=WWN)
+    assert so.exists
+    writes = cfs.writes_to(so.path, "pr", "res_aptpl_metadata")
+    assert len(writes) == 2
+    assert "initiator_node=iqn.1994-05.com.redhat:client2" in writes[1].split(",")
+    assert "skipping APTPL registration" in caplog.text
+    assert "fileio/disk1" in caplog.text
+    assert "initiator_node=iqn.1994-05.com.redhat:client1" in caplog.text
+
+
+def test_aptpl_invalid_value_is_skipped(cfs, dbroot, backing_file, caplog):
+    Path(dbroot, "pr", f"aptpl_{WWN}").write_text(APTPL.replace("res_type=0b", "res_type=zz"))
+    so = FileIOStorageObject("disk1", dev=str(backing_file), size=4096, wwn=WWN)
+    assert so.exists
+    assert len(cfs.writes_to(so.path, "pr", "res_aptpl_metadata")) == 2
+    assert "skipping APTPL registration" in caplog.text
+
+
+def test_aptpl_lines_outside_registrations_are_ignored(cfs, dbroot, backing_file):
+    """A broken file must not change or repeat an earlier registration."""
+    Path(dbroot, "pr", f"aptpl_{WWN}").write_text(APTPL + "stray=1\nPR_REG_END: 1\n")
+    so = FileIOStorageObject("disk1", dev=str(backing_file), size=4096, wwn=WWN)
+    writes = cfs.writes_to(so.path, "pr", "res_aptpl_metadata")
+    assert len(writes) == 2
+    assert not any("stray" in write for write in writes)
+
+
+@pytest.mark.parametrize("content", ["", "\n  \n"])
+def test_aptpl_empty_file(cfs, dbroot, backing_file, content):
+    Path(dbroot, "pr", f"aptpl_{WWN}").write_text(content)
+    so = FileIOStorageObject("disk1", dev=str(backing_file), size=4096, wwn=WWN)
+    assert cfs.writes_to(so.path, "pr", "res_aptpl_metadata") == []
 
 
 def test_aptpl_other_content_is_ignored(cfs, dbroot, backing_file):

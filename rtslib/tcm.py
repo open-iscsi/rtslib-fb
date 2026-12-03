@@ -19,6 +19,7 @@ under the License.
 '''
 
 import fcntl
+import logging
 import os
 import re
 import resource
@@ -41,6 +42,8 @@ from .utils import (
     is_dev_in_use,
 )
 
+log = logging.getLogger(__name__)
+
 lock_file = '/var/run/rtslib_backstore.lock'
 
 def storage_object_get_alua_support_attr(so):
@@ -54,6 +57,7 @@ def storage_object_get_alua_support_attr(so):
     # reading/writing to some ALUA files when ALUA was not
     # fully supported by pscsi and tcmu.
     return False
+
 
 class StorageObject(CFSNode):
     '''
@@ -107,24 +111,36 @@ class StorageObject(CFSNode):
         aptpl_dir = f"{RTSRoot().dbroot}/pr"
 
         try:
-            lines = fread(f"{aptpl_dir}/aptpl_{self.wwn}").split()
+            text = fread(f"{aptpl_dir}/aptpl_{self.wwn}")
         except:
             return
 
-        if not lines[0].startswith("PR_REG_START:"):
+        lines = [line.strip() for line in text.splitlines() if line.strip()]
+        if not lines or not lines[0].startswith("PR_REG_START:"):
             return
 
+        # Ignore lines outside a PR_REG_START:/PR_REG_END: pair
         reservations = []
+        res_list = None
         for line in lines:
             if line.startswith("PR_REG_START:"):
                 res_list = []
             elif line.startswith("PR_REG_END:"):
-                reservations.append(res_list)
-            else:
-                res_list.append(self._aptpl_field(line.strip()))
+                if res_list is not None:
+                    reservations.append(res_list)
+                res_list = None
+            elif res_list is not None:
+                res_list.append(self._aptpl_field(line))
 
+        # Do not fail the storage object over a stale or broken registration
         for res in reservations:
-            fwrite(self.path + "/pr/res_aptpl_metadata", ",".join(res))
+            entry = ",".join(res)
+            try:
+                fwrite(f"{self.path}/pr/res_aptpl_metadata", entry)
+            except OSError as e:
+                log.warning("Storage object %s/%s: skipping APTPL registration "
+                            "rejected by the kernel (%s): %s",
+                            self.plugin, self.name, e, entry)
 
     @staticmethod
     def _aptpl_field(field):
@@ -243,9 +259,24 @@ class StorageObject(CFSNode):
         '''
         isdir = os.path.isdir
         islink = os.path.islink
-        listdir = os.listdir
-        realpath = os.path.realpath
-        path = self.path
+
+        def listdir(path):
+            # Other storage objects may be deleted concurrently
+            try:
+                return os.listdir(path)  # noqa: PTH208 faster than iterdir()
+            except FileNotFoundError:
+                return []
+
+        def same_file(link):
+            # One stat() instead of the many lstat() calls of realpath()
+            try:
+                st = os.stat(link)  # noqa: PTH116 faster than Path.stat()
+            except FileNotFoundError:
+                return False
+            return (st.st_dev, st.st_ino) == so_id
+
+        so_stat = os.stat(self.path)  # noqa: PTH116
+        so_id = (so_stat.st_dev, so_stat.st_ino)
         from .fabric import target_names_excludes
         from .root import RTSRoot
         from .target import LUN, TPG, Target
@@ -261,11 +292,16 @@ class StorageObject(CFSNode):
                                 links_base = f"{luns_base}/{lun_dir}"
                                 for lun_file in listdir(links_base):
                                     link = f"{links_base}/{lun_file}"
-                                    if islink(link) and realpath(link) == path:
+                                    if islink(link) and same_file(link):
                                         val = (tpgt_dir + "_" + lun_dir)
                                         val = val.split('_')
-                                        target = Target(fm, tgt_dir)
-                                        yield LUN(TPG(target, val[1]), val[3])
+                                        try:
+                                            target = Target(fm, tgt_dir, 'lookup')
+                                            lun = LUN(TPG(target, val[1], 'lookup'), val[3])
+                                        except (RTSLibNotInCFSError, FileNotFoundError):
+                                            # Deleted during the walk
+                                            continue
+                                        yield lun
 
     def _list_attached_luns(self):
         '''
@@ -417,7 +453,7 @@ class PSCSIStorageObject(StorageObject):
                 lunid = int(lunid)
             except ValueError:
                 raise RTSLibError("Cannot find SCSI device by path, and dev "
-                                  "parameter not in H:C:T:L format: {dev}")
+                                  f"parameter not in H:C:T:L format: {dev}")
 
             udev_path = convert_scsi_hctl_to_path(hostid,
                                                   channelid,
@@ -585,11 +621,7 @@ class RDMCPStorageObject(StorageObject):
 
     def _get_nullio(self):
         self._check_self()
-        # nullio not present before 3.10
-        try:
-            return bool(int(self._parse_info('nullio')))
-        except AttributeError:
-            return False
+        return bool(int(self._parse_info('nullio')))
 
     # RDMCPStorageObject public stuff
 
@@ -806,7 +838,7 @@ class BlockStorageObject(StorageObject):
             raise RTSLibError(f"Device {dev} is not a TYPE_DISK block device")
         if exclusive and is_dev_in_use(dev):
             raise RTSLibError(
-                "Cannot configure StorageObject because device {dev} is already in use")
+                f"Cannot configure StorageObject because device {dev} is already in use")
         self._set_udev_path(dev)
         self._control(f"udev_path={dev}")
         self._control("readonly=%d" % readonly)
@@ -842,11 +874,7 @@ class BlockStorageObject(StorageObject):
 
     def _get_readonly(self):
         self._check_self()
-        # 'readonly' not present before kernel 3.6
-        try:
-            return bool(int(self._parse_info('readonly')))
-        except AttributeError:
-            return False
+        return bool(int(self._parse_info('readonly')))
 
     def _get_exclusive(self):
         self._check_self()

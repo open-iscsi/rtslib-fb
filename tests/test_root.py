@@ -189,7 +189,6 @@ def test_save_to_file_keeps_umask(config, tmp_path):
     assert current_umask() == 0o027
 
 
-@pytest.mark.xfail(reason="bug #243: save_to_file() restores the umask only on success")
 def test_save_to_file_error_keeps_umask(config, tmp_path):
     os.umask(0o027)
     with pytest.raises(RuntimeError, match="Could not open"):
@@ -332,10 +331,6 @@ def test_restore_lun_without_storage_object(rtsroot):
     ]
 
 
-@pytest.mark.xfail(
-    raises=UnboundLocalError,
-    reason="bug #240: LUN.setup() uses lun_obj after its creation failed",
-)
 @pytest.mark.usefixtures("fileio")
 def test_restore_lun_creation_fails(rtsroot):
     errors = rtsroot.restore(
@@ -445,11 +440,6 @@ def test_restore_unknown_tpg_setting(rtsroot):
     assert NodeACL(tpg, INITIATOR_IQN).tcq_depth == "8"
 
 
-@pytest.mark.xfail(
-    raises=KeyError,
-    reason="bug #241: NodeACL.setup() removes 'node_wwn' "
-    "from the dict, then uses it in its error message",
-)
 def test_restore_unknown_acl_setting(rtsroot):
     errors = rtsroot.restore(
         {
@@ -467,7 +457,6 @@ def test_restore_unknown_acl_setting(rtsroot):
     assert errors == [f"Could not set nodeacl {INITIATOR_IQN} attribute 'session', skipped"]
 
 
-@pytest.mark.xfail(reason="bug #241: restore() strips keys from the dicts it is given")
 def test_restore_does_not_modify_input(config):
     d = config.dump()
     original = copy.deepcopy(d)
@@ -579,21 +568,85 @@ def test_save_unreadable_file(rtsroot, tmp_path):
         rtsroot.save_to_file(str(path), so_path="/backstores/fileio/disk1")
 
 
-@pytest.mark.xfail(
-    reason="bug #239: deleting a storage object with save=True drops the whole "
-    "saved target that used it, with its other LUNs and ACLs",
-)
+def _saved_luns(save_file):
+    saved = json.loads(Path(save_file).read_text())
+    wwns = [t["wwn"] for t in saved["targets"]]
+    assert len(wwns) == len(set(wwns))
+    return {
+        t["wwn"]: sorted((lun["index"], lun["storage_object"]) for lun in t["tpgs"][0]["luns"])
+        for t in saved["targets"]
+    }
+
+
 def test_delete_with_save_keeps_other_luns(rtsroot, backing_file, save_file):
     a = FileIOStorageObject("a", dev=str(backing_file), size=4096)
     b = RDMCPStorageObject("b", size=4096)
     tpg = TPG(Target(FabricModule("iscsi"), TARGET_IQN), 1)
     LUN(tpg, 0, a)
     LUN(tpg, 1, b)
+    MappedLUN(NodeACL(tpg, INITIATOR_IQN), 0, 0)
     rtsroot.save_to_file()
     b.delete(save=True)
     saved = json.loads(Path(save_file).read_text())
     (target,) = saved["targets"]
     assert [lun["index"] for lun in target["tpgs"][0]["luns"]] == [0]
+    (acl,) = target["tpgs"][0]["node_acls"]
+    assert acl["node_wwn"] == INITIATOR_IQN
+    assert [so["name"] for so in saved["storage_objects"]] == ["a"]
+
+
+def test_delete_with_save_updates_every_target(rtsroot, backing_file, save_file):
+    """A storage object exported by several targets."""
+    _two_targets(rtsroot, backing_file)
+    a = FileIOStorageObject("a")
+    shared = RDMCPStorageObject("shared", size=4096)
+    for t in rtsroot.targets:
+        LUN(TPG(t, 1), 1, shared)
+    rtsroot.save_to_file()
+    shared.delete(save=True)
+    assert _saved_luns(save_file) == {
+        TARGET_IQN: [(0, "/backstores/fileio/a")],
+        "iqn.2003-01.org.example:other": [(0, "/backstores/ramdisk/b")],
+    }
+    assert a.exists
+
+
+def test_delete_with_save_removes_deleted_target(rtsroot, backing_file, save_file):
+    _two_targets(rtsroot, backing_file)
+    rtsroot.save_to_file()
+    Target(FabricModule("iscsi"), "iqn.2003-01.org.example:other").delete()
+    RDMCPStorageObject("b").delete(save=True)
+    assert _saved_luns(save_file) == {TARGET_IQN: [(0, "/backstores/fileio/a")]}
+
+
+def test_save_storage_object_keeps_other_saved_targets(rtsroot, backing_file, save_file):
+    """Only the targets using the storage object are updated."""
+    _two_targets(rtsroot, backing_file)
+    rtsroot.save_to_file()
+    other = TPG(Target(FabricModule("iscsi"), "iqn.2003-01.org.example:other"), 1)
+    LUN(other, 1, FileIOStorageObject("a"))
+    LUN(TPG(Target(FabricModule("iscsi"), TARGET_IQN), 1), 0).delete()
+    rtsroot.save_to_file(so_path="/backstores/ramdisk/b")
+    assert _saved_luns(save_file) == {
+        TARGET_IQN: [(0, "/backstores/fileio/a")],
+        "iqn.2003-01.org.example:other": [
+            (0, "/backstores/ramdisk/b"),
+            (1, "/backstores/fileio/a"),
+        ],
+    }
+
+
+def test_save_storage_object_added_to_saved_target(rtsroot, backing_file, save_file):
+    """The target is updated, not saved a second time."""
+    _two_targets(rtsroot, backing_file)
+    rtsroot.save_to_file()
+    new = RDMCPStorageObject("new", size=4096)
+    LUN(TPG(Target(FabricModule("iscsi"), TARGET_IQN), 1), 1, new)
+    rtsroot.save_to_file(so_path="/backstores/ramdisk/new")
+    assert _saved_luns(save_file) == {
+        TARGET_IQN: [(0, "/backstores/fileio/a"), (1, "/backstores/ramdisk/new")],
+        "iqn.2003-01.org.example:other": [(0, "/backstores/ramdisk/b")],
+    }
 
 
 def test_default_save_file_used(rtsroot, save_file):

@@ -169,6 +169,7 @@ class _BaseFabricModule(CFSNode):
     # FabricModule public stuff
 
     available = True
+    version_attributes = ("lio_version", "version")
 
     def _check_self(self):
         if not self.exists:
@@ -192,15 +193,13 @@ class _BaseFabricModule(CFSNode):
                     yield Target(self, self.from_fabric_wwn(wwn.name), 'lookup')
 
     def _get_version(self):
-        if self.exists:
-            for attr in self.version_attributes:  # TODO
-                path = Path(self.path) / attr
-                if path.is_file():
-                    return fread(path)
-                else:
-                    raise RTSLibError(f"Can't find version for fabric module {self.name}")
+        if not self.exists:
             return None
-        return None
+        for attr in self.version_attributes:
+            path = Path(self.path) / attr
+            if path.is_file():
+                return fread(path)
+        raise RTSLibError(f"Can't find version for fabric module {self.name}")
 
     def to_normalized_wwn(self, wwn):
         '''

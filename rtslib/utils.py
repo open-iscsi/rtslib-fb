@@ -163,34 +163,13 @@ def get_size_for_disk_name(name):
     @raises: DeviceNotFoundError
     '''
 
-    # size is in 512-byte sectors, we want to return number of logical blocks
-    def get_size(name):
-        """
-        :param str name: name of block device
-        :raises DeviceNotFoundError: if device not found
-        """
-        device = pyudev.Device.from_name(_CONTEXT, 'block', name)
-        return _get_size_for_dev(device)
-
     # Disk names can include '/' (e.g. 'cciss/c0d0') but these are changed to
     # '!' when listed in /sys/block.
-    # in pyudev 0.19 it should no longer be necessary to swap '/'s in name
-    name = name.replace("/", "!")
-
-    try:
-        return get_size(name)
-    except pyudev.DeviceNotFoundError:
-        # Maybe it's a partition?
-        m = re.search(r'^([a-z0-9_\-!]+?)(\d+)$', name)
-        if m:
-            # If disk name ends with a digit, Linux sticks a 'p' between it and
-            # the partition number in the blockdev name.
-            disk = m.groups()[0]
-            if disk[-1] == 'p' and disk[-2].isdigit():
-                disk = disk[:-1]
-            return get_size(m.group())
-        else:
-            raise
+    # in pyudev 0.19 it should no longer be necessary to swap '/'s in name.
+    # Partitions are found by name in the block subsystem as well.
+    device = pyudev.Device.from_name(_CONTEXT, 'block', name.replace("/", "!"))
+    # size is in 512-byte sectors, we want to return number of logical blocks
+    return _get_size_for_dev(device)
 
 def get_blockdev_type(path):
     '''

@@ -496,10 +496,6 @@ def test_node_acl_tcq_depth(node_acl):
     assert node_acl.tcq_depth == "128"
 
 
-@pytest.mark.xfail(
-    raises=TypeError,
-    reason="bug #244: _set_tcq_depth() indexes the OSError (msg[1]) instead of raising RTSLibError",
-)
 def test_node_acl_tcq_depth_rejected(node_acl, cfs, monkeypatch):
     def refuse(_value):
         raise OSError(22, "Invalid argument")
