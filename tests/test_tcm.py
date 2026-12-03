@@ -779,6 +779,51 @@ def test_aptpl_is_restored(cfs, dbroot, backing_file):
     assert "res_holder=0" in second
 
 
+def test_aptpl_counters_are_not_restored(cfs, dbroot, backing_file):
+    Path(dbroot, "pr", f"aptpl_{WWN}").write_text(APTPL)
+    so = FileIOStorageObject("disk1", dev=str(backing_file), size=4096, wwn=WWN)
+    for write in cfs.writes_to(so.path, "pr", "res_aptpl_metadata"):
+        assert all("=" in field for field in write.split(","))
+
+
+def test_aptpl_rejected_registration_is_skipped(cfs, dbroot, backing_file, caplog):
+    """The kernel rejects a registration without sa_res_key."""
+    broken = APTPL.replace("sa_res_key=1234\n", "")
+    Path(dbroot, "pr", f"aptpl_{WWN}").write_text(broken)
+    so = FileIOStorageObject("disk1", dev=str(backing_file), size=4096, wwn=WWN)
+    assert so.exists
+    writes = cfs.writes_to(so.path, "pr", "res_aptpl_metadata")
+    assert len(writes) == 2
+    assert "initiator_node=iqn.1994-05.com.redhat:client2" in writes[1].split(",")
+    assert "skipping APTPL registration" in caplog.text
+    assert "fileio/disk1" in caplog.text
+    assert "initiator_node=iqn.1994-05.com.redhat:client1" in caplog.text
+
+
+def test_aptpl_invalid_value_is_skipped(cfs, dbroot, backing_file, caplog):
+    Path(dbroot, "pr", f"aptpl_{WWN}").write_text(APTPL.replace("res_type=0b", "res_type=zz"))
+    so = FileIOStorageObject("disk1", dev=str(backing_file), size=4096, wwn=WWN)
+    assert so.exists
+    assert len(cfs.writes_to(so.path, "pr", "res_aptpl_metadata")) == 2
+    assert "skipping APTPL registration" in caplog.text
+
+
+def test_aptpl_lines_outside_registrations_are_ignored(cfs, dbroot, backing_file):
+    """A broken file must not change or repeat an earlier registration."""
+    Path(dbroot, "pr", f"aptpl_{WWN}").write_text(APTPL + "stray=1\nPR_REG_END: 1\n")
+    so = FileIOStorageObject("disk1", dev=str(backing_file), size=4096, wwn=WWN)
+    writes = cfs.writes_to(so.path, "pr", "res_aptpl_metadata")
+    assert len(writes) == 2
+    assert not any("stray" in write for write in writes)
+
+
+@pytest.mark.parametrize("content", ["", "\n  \n"])
+def test_aptpl_empty_file(cfs, dbroot, backing_file, content):
+    Path(dbroot, "pr", f"aptpl_{WWN}").write_text(content)
+    so = FileIOStorageObject("disk1", dev=str(backing_file), size=4096, wwn=WWN)
+    assert cfs.writes_to(so.path, "pr", "res_aptpl_metadata") == []
+
+
 def test_aptpl_other_content_is_ignored(cfs, dbroot, backing_file):
     Path(dbroot, "pr", f"aptpl_{WWN}").write_text("garbage\n")
     so = FileIOStorageObject("disk1", dev=str(backing_file), size=4096, wwn=WWN)

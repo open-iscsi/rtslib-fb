@@ -19,6 +19,7 @@ under the License.
 '''
 
 import fcntl
+import logging
 import os
 import re
 import resource
@@ -41,6 +42,8 @@ from .utils import (
     is_dev_in_use,
 )
 
+log = logging.getLogger(__name__)
+
 lock_file = '/var/run/rtslib_backstore.lock'
 
 def storage_object_get_alua_support_attr(so):
@@ -54,6 +57,7 @@ def storage_object_get_alua_support_attr(so):
     # reading/writing to some ALUA files when ALUA was not
     # fully supported by pscsi and tcmu.
     return False
+
 
 class StorageObject(CFSNode):
     '''
@@ -107,24 +111,36 @@ class StorageObject(CFSNode):
         aptpl_dir = f"{RTSRoot().dbroot}/pr"
 
         try:
-            lines = fread(f"{aptpl_dir}/aptpl_{self.wwn}").split()
+            text = fread(f"{aptpl_dir}/aptpl_{self.wwn}")
         except:
             return
 
-        if not lines[0].startswith("PR_REG_START:"):
+        lines = [line.strip() for line in text.splitlines() if line.strip()]
+        if not lines or not lines[0].startswith("PR_REG_START:"):
             return
 
+        # Ignore lines outside a PR_REG_START:/PR_REG_END: pair
         reservations = []
+        res_list = None
         for line in lines:
             if line.startswith("PR_REG_START:"):
                 res_list = []
             elif line.startswith("PR_REG_END:"):
-                reservations.append(res_list)
-            else:
-                res_list.append(self._aptpl_field(line.strip()))
+                if res_list is not None:
+                    reservations.append(res_list)
+                res_list = None
+            elif res_list is not None:
+                res_list.append(self._aptpl_field(line))
 
+        # Do not fail the storage object over a stale or broken registration
         for res in reservations:
-            fwrite(self.path + "/pr/res_aptpl_metadata", ",".join(res))
+            entry = ",".join(res)
+            try:
+                fwrite(f"{self.path}/pr/res_aptpl_metadata", entry)
+            except OSError as e:
+                log.warning("Storage object %s/%s: skipping APTPL registration "
+                            "rejected by the kernel (%s): %s",
+                            self.plugin, self.name, e, entry)
 
     @staticmethod
     def _aptpl_field(field):
