@@ -259,7 +259,6 @@ class StorageObject(CFSNode):
         '''
         isdir = os.path.isdir
         islink = os.path.islink
-        realpath = os.path.realpath
 
         def listdir(path):
             # Other storage objects may be deleted concurrently
@@ -268,7 +267,16 @@ class StorageObject(CFSNode):
             except FileNotFoundError:
                 return []
 
-        path = self.path
+        def same_file(link):
+            # One stat() instead of the many lstat() calls of realpath()
+            try:
+                st = os.stat(link)  # noqa: PTH116 faster than Path.stat()
+            except FileNotFoundError:
+                return False
+            return (st.st_dev, st.st_ino) == so_id
+
+        so_stat = os.stat(self.path)  # noqa: PTH116
+        so_id = (so_stat.st_dev, so_stat.st_ino)
         from .fabric import target_names_excludes
         from .root import RTSRoot
         from .target import LUN, TPG, Target
@@ -284,7 +292,7 @@ class StorageObject(CFSNode):
                                 links_base = f"{luns_base}/{lun_dir}"
                                 for lun_file in listdir(links_base):
                                     link = f"{links_base}/{lun_file}"
-                                    if islink(link) and realpath(link) == path:
+                                    if islink(link) and same_file(link):
                                         val = (tpgt_dir + "_" + lun_dir)
                                         val = val.split('_')
                                         try:
