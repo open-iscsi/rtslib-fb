@@ -653,19 +653,31 @@ def test_no_free_backstore_index(monkeypatch, backing_file):
     assert calls == [fcntl.LOCK_EX, fcntl.LOCK_UN]
 
 
-def test_stale_hba_does_not_leak_cache_entry(cfs, backing_file):
-    """An HBA without device is left behind, e.g. by a crash."""
+def test_failed_create_does_not_leak_cache_entry(cfs, backing_file):
+    """Another process takes the HBA after the cache was loaded."""
+    tcm.bs_cache["block/other"] = 1
     cfs.path("core", "fileio_0").mkdir()
-    with pytest.raises(RTSLibError):
+    cfs.path("core", "fileio_0", "x").mkdir()
+    with pytest.raises(RTSLibError, match="already exists"):
+        FileIOStorageObject("a", dev=str(backing_file), size=4096)
+    assert tcm.bs_cache == {"block/other": 1}
+
+
+def test_stale_hba_taken_concurrently(cfs, backing_file, monkeypatch):
+    """Another process creates a storage object in the stale HBA first."""
+    cfs.path("core", "fileio_0").mkdir()
+
+    def rmdir(path):
+        raise OSError(errno.ENOTEMPTY, os.strerror(errno.ENOTEMPTY), str(path))
+
+    monkeypatch.setattr(Path, "rmdir", rmdir)
+    with pytest.raises(RTSLibError, match="already exists"):
         FileIOStorageObject("a", dev=str(backing_file), size=4096)
     assert tcm.bs_cache == {}
 
 
-@pytest.mark.xfail(
-    reason="bug #242: on configfs an HBA always holds hba_info and hba_mode, "
-    "so the stale HBA cleanup in _create_in_cfs_ine() never runs",
-)
 def test_stale_hba_is_reused(cfs, backing_file):
+    """An HBA without device is left behind, e.g. by a crash."""
     cfs.path("core", "fileio_0").mkdir()
     so = FileIOStorageObject("a", dev=str(backing_file), size=4096)
     assert so_dir(cfs, so) == "core/fileio_0/a"
