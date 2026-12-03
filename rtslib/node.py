@@ -58,11 +58,17 @@ class CFSNode:
             raise RTSLibError(f"Invalid mode: {mode}")
 
         if self.exists and mode == 'create':
-            # ensure that self.path is not stale hba-only dir
+            # Remove a stale HBA dir, which holds the hba_info and hba_mode
+            # files but no storage objects
             path = Path(self._path)
             if path.resolve().parent.samefile(Path(self.configfs_dir) / 'core') \
-                    and not any(path.iterdir()):
-                path.rmdir()
+                    and not any(p.is_dir() for p in path.iterdir()):
+                try:
+                    path.rmdir()
+                except OSError as e:
+                    # Taken by another process in the meantime
+                    raise RTSLibError(
+                        f"This {self.__class__.__name__} already exists in configFS") from e
             else:
                 raise RTSLibError(f"This {self.__class__.__name__} already exists in configFS")
 
