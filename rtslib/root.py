@@ -469,11 +469,12 @@ class RTSRoot(CFSNode):
                 os.fsync(f.fileno())
         except OSError as e:
             raise RuntimeError(f"Could not open {tmp_file}") from e
+        finally:
+            os.umask(original_umask)
 
         # move along with permissions
         tmp_file.replace(save_file)
         save_file.chmod(mode)
-        os.umask(original_umask)
 
     def restore_from_file(self, restore_file=None, clear_existing=True,
                           target=None, storage_object=None,

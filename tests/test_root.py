@@ -189,7 +189,6 @@ def test_save_to_file_keeps_umask(config, tmp_path):
     assert current_umask() == 0o027
 
 
-@pytest.mark.xfail(reason="bug #243: save_to_file() restores the umask only on success")
 def test_save_to_file_error_keeps_umask(config, tmp_path):
     os.umask(0o027)
     with pytest.raises(RuntimeError, match="Could not open"):
