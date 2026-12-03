@@ -243,8 +243,15 @@ class StorageObject(CFSNode):
         '''
         isdir = os.path.isdir
         islink = os.path.islink
-        listdir = os.listdir
         realpath = os.path.realpath
+
+        def listdir(path):
+            # Other storage objects may be deleted concurrently
+            try:
+                return os.listdir(path)  # noqa: PTH208 faster than iterdir()
+            except FileNotFoundError:
+                return []
+
         path = self.path
         from .fabric import target_names_excludes
         from .root import RTSRoot
@@ -264,8 +271,13 @@ class StorageObject(CFSNode):
                                     if islink(link) and realpath(link) == path:
                                         val = (tpgt_dir + "_" + lun_dir)
                                         val = val.split('_')
-                                        target = Target(fm, tgt_dir)
-                                        yield LUN(TPG(target, val[1]), val[3])
+                                        try:
+                                            target = Target(fm, tgt_dir, 'lookup')
+                                            lun = LUN(TPG(target, val[1], 'lookup'), val[3])
+                                        except (RTSLibNotInCFSError, FileNotFoundError):
+                                            # Deleted during the walk
+                                            continue
+                                        yield lun
 
     def _list_attached_luns(self):
         '''

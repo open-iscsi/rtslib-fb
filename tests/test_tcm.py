@@ -13,11 +13,14 @@ import pytest
 
 from rtslib import (
     LUN,
+    TPG,
     BlockStorageObject,
+    FabricModule,
     FileIOStorageObject,
     PSCSIStorageObject,
     RDMCPStorageObject,
     StorageObjectFactory,
+    Target,
     UserBackedStorageObject,
     tcm,
 )
@@ -531,6 +534,57 @@ def test_delete_removes_luns(fileio, tpg):
     assert len(list(fileio.attached_luns)) == 2
     fileio.delete()
     assert list(tpg.luns) == []
+
+
+def test_attached_luns_other_lun_deleted_concurrently(fileio, tpg, monkeypatch):
+    """Another process deletes another storage object with its LUN."""
+    mine = LUN(tpg, 0, fileio)
+    theirs = LUN(tpg, 1, RDMCPStorageObject("ram1", size=4096))
+    real_listdir = os.listdir
+    pending = [theirs.storage_object]
+
+    def listdir(path):
+        if os.fspath(path) == theirs.path and pending:
+            pending.pop().delete()
+        return real_listdir(path)
+
+    monkeypatch.setattr(os, "listdir", listdir)
+    assert list(fileio.attached_luns) == [mine]
+    assert not theirs.exists
+
+
+def test_attached_luns_target_deleted_concurrently(fileio, target, tpg, monkeypatch):
+    """Another process deletes the target: the walk must not create it again."""
+    lun = LUN(tpg, 0, fileio)
+    real_realpath = os.path.realpath
+    pending = [target]
+
+    def realpath(path):
+        resolved = real_realpath(path)
+        if os.fspath(path).startswith(lun.path) and pending:
+            pending.pop().delete()
+        return resolved
+
+    monkeypatch.setattr(os.path, "realpath", realpath)
+    assert list(fileio.attached_luns) == []
+    assert not target.exists
+
+
+def test_attached_luns_single_tpg_target_deleted_concurrently(fileio, monkeypatch):
+    """Without tpgts, TPG() lists the target directory, which may be gone."""
+    target = Target(FabricModule("loopback"))
+    LUN(TPG(target, 1), 0, fileio)
+    real_init = Target.__init__
+    pending = [target]
+
+    def init(self, *args, **kwargs):
+        real_init(self, *args, **kwargs)
+        if pending:
+            pending.pop().delete()
+
+    monkeypatch.setattr(Target, "__init__", init)
+    assert list(fileio.attached_luns) == []
+    assert not pending
 
 
 def test_delete_removes_user_alua_groups(fileio, cfs):
