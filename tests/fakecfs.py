@@ -1103,10 +1103,19 @@ class FakeConfigFS:
             raise _err(errno.EINVAL, dev.path)
         dev.serial = value.strip()
 
-    def _store_aptpl_metadata(self, dev, _value):
+    def _store_aptpl_metadata(self, dev, value):
         # target_core_configfs.c: target_pr_res_aptpl_metadata_store(),
         # unknown tokens are ignored
         if self._export_count(dev):
+            raise _err(errno.EINVAL, dev.path)
+        fields = dict(token.partition("=")[::2] for token in value.strip().split(","))
+        if not all(fields.get(key) for key in ("initiator_node", "target_node", "sa_res_key")):
+            raise _err(errno.EINVAL, dev.path)
+        try:
+            res_type = int(fields.get("res_type", "0"))  # match_int() fails: -EINVAL
+        except ValueError:
+            raise _err(errno.EINVAL, dev.path) from None
+        if fields.get("res_holder", "0") != "0" and not res_type:
             raise _err(errno.EINVAL, dev.path)
 
     def _store_vendor_id(self, dev, value):
