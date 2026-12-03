@@ -31,7 +31,6 @@ from .utils import (
     RTSLibError,
     _get_auth_attr,
     _set_auth_attr,
-    dict_remove,
     fread,
     fwrite,
     generate_wwn,
@@ -443,10 +442,10 @@ class TPG(CFSNode):
             NodeACL.setup(tpg_obj, acl, err_func)
 
         tpg_obj.enable = tpg.get('enable', True)
-        dict_remove(tpg, ('luns', 'portals', 'node_acls', 'tag',
-                          'attributes', 'parameters', 'enable'))
+        handled = ('luns', 'portals', 'node_acls', 'tag',
+                   'attributes', 'parameters', 'enable')
         for name, value in tpg.items():
-            if value:
+            if value and name not in handled:
                 try:
                     setattr(tpg_obj, name, value)
                 except:
@@ -1132,13 +1131,12 @@ class NodeACL(CFSNode):
         for mlun in acl.get('mapped_luns', []):
             MappedLUN.setup(tpg_obj, acl_obj, mlun, err_func)
 
-        dict_remove(acl, ('attributes', 'mapped_luns', 'node_wwn'))
         for name, value in acl.items():
-            if value:
+            if value and name not in ('attributes', 'mapped_luns', 'node_wwn'):
                 try:
                     setattr(acl_obj, name, value)
                 except:
-                    err_func(f"Could not set nodeacl {acl['node_wwn']} attribute '{name}'")
+                    err_func(f"Could not set nodeacl {acl_obj.node_wwn} attribute '{name}'")
 
     def dump(self):
         d = super().dump()
