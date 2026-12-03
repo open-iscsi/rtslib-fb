@@ -553,19 +553,37 @@ def test_attached_luns_other_lun_deleted_concurrently(fileio, tpg, monkeypatch):
     assert not theirs.exists
 
 
+def test_attached_luns_link_deleted_concurrently(fileio, tpg, monkeypatch):
+    """Another LUN is deleted between finding its link and following it."""
+    mine = LUN(tpg, 0, fileio)
+    theirs = LUN(tpg, 1, RDMCPStorageObject("ram1", size=4096))
+    real_islink = os.path.islink
+    pending = [theirs.storage_object]
+
+    def islink(path):
+        result = real_islink(path)
+        if os.fspath(path).startswith(theirs.path + "/") and result and pending:
+            pending.pop().delete()
+        return result
+
+    monkeypatch.setattr(os.path, "islink", islink)
+    assert list(fileio.attached_luns) == [mine]
+    assert not pending
+
+
 def test_attached_luns_target_deleted_concurrently(fileio, target, tpg, monkeypatch):
     """Another process deletes the target: the walk must not create it again."""
     lun = LUN(tpg, 0, fileio)
-    real_realpath = os.path.realpath
+    real_stat = os.stat
     pending = [target]
 
-    def realpath(path):
-        resolved = real_realpath(path)
+    def stat(path, *args, **kwargs):
+        result = real_stat(path, *args, **kwargs)
         if os.fspath(path).startswith(lun.path) and pending:
             pending.pop().delete()
-        return resolved
+        return result
 
-    monkeypatch.setattr(os.path, "realpath", realpath)
+    monkeypatch.setattr(os, "stat", stat)
     assert list(fileio.attached_luns) == []
     assert not target.exists
 
