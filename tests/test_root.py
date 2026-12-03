@@ -332,10 +332,6 @@ def test_restore_lun_without_storage_object(rtsroot):
     ]
 
 
-@pytest.mark.xfail(
-    raises=UnboundLocalError,
-    reason="bug #240: LUN.setup() uses lun_obj after its creation failed",
-)
 @pytest.mark.usefixtures("fileio")
 def test_restore_lun_creation_fails(rtsroot):
     errors = rtsroot.restore(
