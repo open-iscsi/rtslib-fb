@@ -67,12 +67,13 @@ class FabricSpec:
     tpg_enable: bool = True  # tfo->fabric_enable_tpg
     nexus: bool = False  # tcm_loop, vhost, xen-scsiback, usb_gadget
     iscsi: bool = False  # iscsi_target_configfs.c attributes
+    version: bool = False  # a "version" fabric attribute, like tcm_loop_wwn_attrs
 
 
 # configfs directory name -> fabric
 FABRICS = {
     "iscsi": FabricSpec("iscsi_target_mod", iscsi=True),
-    "loopback": FabricSpec("tcm_loop", tpg_enable=False, nexus=True),
+    "loopback": FabricSpec("tcm_loop", tpg_enable=False, nexus=True, version=True),
     "vhost": FabricSpec("tcm_vhost", tpg_enable=False, nexus=True),
     "xen-pvscsi": FabricSpec("xen_scsiback", tpg_enable=False, nexus=True),
     "usb_gadget": FabricSpec("tcm_usb_gadget", nexus=True),
@@ -670,6 +671,12 @@ class FakeConfigFS:
         if spec.module not in self.loaded:
             raise _err(errno.ENODEV, key)
         self._group(key, default=False)
+        if spec.version:
+            self._attr(
+                os.path.join(key, "version"),
+                "TCM Loopback Fabric module v2.1-rc2 on Linux/x86_64 on 6.19.0\n",
+                RO,
+            )
         if spec.iscsi:
             # iscsi_target_configfs.c: lio_target_wwn_attrs, discovery_auth
             self._attr(os.path.join(key, "lio_version"), "Datera Inc. iSCSI Target v4.1.0\n", RO)

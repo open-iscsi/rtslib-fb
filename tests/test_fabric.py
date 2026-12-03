@@ -97,14 +97,24 @@ def test_load_module_on_demand(cfs):
     assert fm.exists
 
 
-@pytest.mark.xfail(
-    raises=AttributeError,
-    reason="bug #245: _get_version() uses self.version_attributes, which no fabric module defines",
-)
 def test_version():
     fm = FabricModule("iscsi")
     fm._check_self()
     assert fm.version == "Datera Inc. iSCSI Target v4.1.0"
+
+
+def test_version_attribute():
+    fm = FabricModule("loopback")
+    fm._check_self()
+    assert fm.version == "TCM Loopback Fabric module v2.1-rc2 on Linux/x86_64 on 6.19.0"
+
+
+def test_version_missing(monkeypatch):
+    fm = FabricModule("loopback")
+    fm._check_self()
+    monkeypatch.setattr(fm, "version_attributes", ("lio_version",))
+    with pytest.raises(RTSLibError, match="Can't find version for fabric module loopback"):
+        _ = fm.version
 
 
 def test_version_not_loaded():
