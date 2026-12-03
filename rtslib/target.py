@@ -788,6 +788,7 @@ class LUN(CFSNode):
         except (RTSLibError, KeyError):
             err_func("Creating TPG %d LUN index %d failed" %
                      (tpg_obj.tag, lun['index']))
+            return
 
         # alua_tg_pt_gp support not present in older versions
         with contextlib.suppress(KeyError):
