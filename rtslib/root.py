@@ -183,9 +183,9 @@ class RTSRoot(CFSNode):
 
     def _get_saveconf(self, so_path, save_file):
         '''
-        Fetch the configuration of all the blocks and return conf with
-        updated storageObject info and its related target configuraion of
-        given storage object path
+        Return the configuration saved in save_file, with the storage object
+        so_path and every target using it, before or now, taken from the
+        current configuration. Those no longer configured are removed.
         '''
         current = self.dump()
 
@@ -198,68 +198,33 @@ class RTSRoot(CFSNode):
             else:
                 raise OSError(f"Could not open {save_file}")
 
-        fetch_cur_so = False
-        fetch_cur_tg = False
-        # Get the given block current storageObj configuration
-        for sidx, sobj in enumerate(current.get('storage_objects', [])):
-            if '/backstores/' + sobj['plugin'] + '/' + sobj['name'] == so_path:
-                current_so = current['storage_objects'][sidx]
-                fetch_cur_so = True
-                break
+        def so_key(so):
+            return f"/backstores/{so.get('plugin')}/{so.get('name')}"
 
-        # Get the given block current target configuration
-        if fetch_cur_so:
-            for tidx, tobj in enumerate(current.get('targets', [])):
-                if fetch_cur_tg:
-                    break
-                for luns in tobj.get('tpgs', []):
-                    if fetch_cur_tg:
-                        break
-                    for lun in luns.get('luns', []):
-                        if lun['storage_object'] == so_path:
-                            current_tg = current['targets'][tidx]
-                            fetch_cur_tg = True
-                            break
+        def target_key(t):
+            return (t.get('fabric'), t.get('wwn'))
 
-        fetch_sav_so = False
-        fetch_sav_tg = False
-        # Get the given block storageObj from saved configuration
-        for sidx, sobj in enumerate(saveconf.get('storage_objects', [])):
-            if '/backstores/' + sobj['plugin'] + '/' + sobj['name'] == so_path:
-                # Merge StorageObj
-                if fetch_cur_so:
-                    saveconf['storage_objects'][sidx] = current_so
-                # Remove StorageObj
-                else:
-                    saveconf['storage_objects'].remove(saveconf['storage_objects'][sidx])
-                fetch_sav_so = True
-                break
+        def uses_so(t):
+            return any(lun.get('storage_object') == so_path
+                       for tpg in t.get('tpgs', []) for lun in tpg.get('luns', []))
 
-        # Get the given block target from saved configuration
-        if fetch_sav_so:
-            for tidx, tobj in enumerate(saveconf.get('targets', [])):
-                if fetch_sav_tg:
-                    break
-                for luns in tobj.get('tpgs', []):
-                    if fetch_sav_tg:
-                        break
-                    for lun in luns.get('luns', []):
-                        if lun['storage_object'] == so_path:
-                            # Merge target
-                            if fetch_cur_tg:
-                                saveconf['targets'][tidx] = current_tg
-                            # Remove target
-                            else:
-                                saveconf['targets'].remove(saveconf['targets'][tidx])
-                            fetch_sav_tg = True
-                            break
+        def merge(saved, live, key, keys):
+            # Update the saved entries with these keys in place, drop those
+            # no longer configured and append the new ones
+            live = {key(x): x for x in live if key(x) in keys}
+            merged = []
+            for x in saved:
+                if key(x) not in keys:
+                    merged.append(x)
+                elif key(x) in live:
+                    merged.append(live.pop(key(x)))
+            return merged + list(live.values())
 
-        # Insert storageObj
-        if fetch_cur_so and not fetch_sav_so:
-            saveconf['storage_objects'].append(current_so)
-        # Insert target
-        if fetch_cur_tg and not fetch_sav_tg:
-            saveconf['targets'].append(current_tg)
+        saveconf['storage_objects'] = merge(saveconf.get('storage_objects', []),
+                                            current['storage_objects'], so_key, {so_path})
+        saved_targets = saveconf.get('targets', [])
+        target_keys = {target_key(t) for t in saved_targets + current['targets'] if uses_so(t)}
+        saveconf['targets'] = merge(saved_targets, current['targets'], target_key, target_keys)
 
         return saveconf
 
