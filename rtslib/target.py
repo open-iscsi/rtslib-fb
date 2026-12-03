@@ -995,9 +995,8 @@ class NodeACL(CFSNode):
         path = f"{self.path}/cmdsn_depth"
         try:
             fwrite(path, str(depth))
-        except OSError as msg:
-            msg = msg[1]
-            raise RTSLibError(f"Cannot set tcq_depth: {msg!s}")
+        except OSError as e:
+            raise RTSLibError(f"Cannot set tcq_depth: {e}") from e
 
     def _get_tag(self):
         self._check_self()
