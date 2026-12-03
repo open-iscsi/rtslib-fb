@@ -441,11 +441,6 @@ def test_restore_unknown_tpg_setting(rtsroot):
     assert NodeACL(tpg, INITIATOR_IQN).tcq_depth == "8"
 
 
-@pytest.mark.xfail(
-    raises=KeyError,
-    reason="bug #241: NodeACL.setup() removes 'node_wwn' "
-    "from the dict, then uses it in its error message",
-)
 def test_restore_unknown_acl_setting(rtsroot):
     errors = rtsroot.restore(
         {
@@ -463,7 +458,6 @@ def test_restore_unknown_acl_setting(rtsroot):
     assert errors == [f"Could not set nodeacl {INITIATOR_IQN} attribute 'session', skipped"]
 
 
-@pytest.mark.xfail(reason="bug #241: restore() strips keys from the dicts it is given")
 def test_restore_does_not_modify_input(config):
     d = config.dump()
     original = copy.deepcopy(d)
