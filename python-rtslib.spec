@@ -63,6 +63,7 @@ install -m 644 doc/targetctl.8 %{buildroot}%{_mandir}/man8/
 install -m 644 doc/saveconfig.json.5 %{buildroot}%{_mandir}/man5/
 
 %check
+%pyproject_verify_license
 %pyproject_check_import
 # Test the installed copy, not the source tree
 %pytest -o pythonpath=tests

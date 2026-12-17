@@ -1097,7 +1097,9 @@ class _Backstore(CFSNode):
         # if the caller knows the index then skip the cache
         global bs_cache  # noqa: PLW0602  TODO
         if index is None and not bs_cache:
-            for directory in Path(self.configfs_dir).glob("core/*_*/*/"):
+            for directory in Path(self.configfs_dir).glob("core/*_*/*"):
+                if not directory.is_dir():  # hba_info, hba_mode
+                    continue
                 parts = directory.parts
                 bs_name = parts[-1]
                 bs_dirp, bs_index = parts[-2].rsplit("_", 1)
